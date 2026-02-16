@@ -1,0 +1,6 @@
+#!/bin/bash
+exec /Users/kumardivyarajat/PycharmProjects/omniview/.venv/bin/python \
+    /Users/kumardivyarajat/PycharmProjects/omniview/capture/capture.py \
+    --fps 1 \
+    --quality 85 \
+    --threshold 0.001

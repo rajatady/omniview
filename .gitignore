@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Data (captured sessions - large, personal, privacy-sensitive)
+data/sessions/
+data/daemon.log
+data/daemon.err
+data/menubar.log
+data/menubar.err
+data/resource_history.jsonl
+
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# Temp
+*.tmp

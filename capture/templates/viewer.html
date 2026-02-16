@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>OmniView</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: -apple-system, BlinkMacSystemFont, monospace; background: #0a0a0a; color: #ccc; }
+
+  .header {
+    padding: 16px 24px;
+    background: #111;
+    border-bottom: 1px solid #222;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .header h1 { font-size: 16px; color: #fff; font-weight: 500; }
+  .header select {
+    background: #1a1a1a; color: #ccc; border: 1px solid #333;
+    padding: 6px 10px; border-radius: 4px; font-family: inherit; font-size: 13px;
+  }
+
+  .no-session {
+    display: flex; align-items: center; justify-content: center;
+    height: 80vh; color: #555; font-size: 14px;
+  }
+
+  .viewer { display: none; }
+
+  .frame-display {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background: #000;
+    min-height: 400px;
+    position: relative;
+  }
+  .frame-display img {
+    max-width: 100%;
+    max-height: 70vh;
+    image-rendering: auto;
+  }
+  /* Event dot overlay */
+  .event-dot {
+    position: absolute;
+    width: 12px; height: 12px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    opacity: 0.8;
+    border: 2px solid rgba(255,255,255,0.5);
+  }
+  .event-dot.click { background: #e74c3c; }
+  .event-dot.scroll { background: #2ecc71; }
+
+  /* Change bbox overlay */
+  .change-box {
+    position: absolute;
+    border: 2px solid rgba(255, 200, 0, 0.6);
+    background: rgba(255, 200, 0, 0.05);
+    pointer-events: none;
+  }
+
+  .controls {
+    padding: 12px 24px;
+    background: #111;
+    border-top: 1px solid #222;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .controls button {
+    background: #222; color: #ccc; border: 1px solid #333;
+    padding: 6px 14px; border-radius: 4px; cursor: pointer;
+    font-family: inherit; font-size: 13px;
+  }
+  .controls button:hover { background: #333; }
+  .controls button.active { background: #2563eb; border-color: #2563eb; color: #fff; }
+  .controls .info { font-size: 12px; color: #777; }
+  .controls .info span { color: #aaa; }
+
+  /* Elapsed clock */
+  .clock {
+    font-size: 13px;
+    color: #aaa;
+    font-variant-numeric: tabular-nums;
+    min-width: 80px;
+  }
+
+  /* Timeline */
+  .timeline-container {
+    padding: 8px 24px 16px;
+    background: #111;
+  }
+  .timeline {
+    position: relative;
+    height: 48px;
+    background: #1a1a1a;
+    border-radius: 4px;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .timeline-frame {
+    position: absolute;
+    bottom: 0;
+    width: 3px;
+    background: #444;
+    border-radius: 1px;
+  }
+  .timeline-event {
+    position: absolute;
+    top: 2px;
+    width: 4px; height: 4px;
+    border-radius: 50%;
+  }
+  .timeline-event.click { background: #e74c3c; }
+  .timeline-event.scroll { background: #2ecc71; }
+  .timeline-event.keypress { background: #3498db; }
+  .timeline-cursor {
+    position: absolute;
+    top: 0; bottom: 0;
+    width: 2px;
+    background: #fff;
+    pointer-events: none;
+  }
+
+  .stats {
+    padding: 8px 24px;
+    background: #0d0d0d;
+    font-size: 12px;
+    color: #555;
+    display: flex;
+    gap: 24px;
+  }
+  .stats span { color: #777; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>OmniView</h1>
+  <select id="sessionSelect">
+    <option value="">select session</option>
+    {% for s in sessions %}
+    <option value="{{ s.path }}">
+      {{ s.session_id }} — {{ s.get('total_frames', '?') }} frames, {{ s.get('total_events', '?') }} events
+      {% if s.get('duration_seconds') %} ({{ "%.0f"|format(s.duration_seconds) }}s){% endif %}
+    </option>
+    {% endfor %}
+  </select>
+</div>
+
+<div class="no-session" id="noSession">
+  {% if sessions %}
+    select a session above to view
+  {% else %}
+    no sessions found — run capture.py first
+  {% endif %}
+</div>
+
+<div class="viewer" id="viewer">
+  <div class="frame-display" id="frameDisplay">
+    <img id="frameImg" src="" alt="frame">
+  </div>
+
+  <div class="timeline-container">
+    <div class="timeline" id="timeline">
+      <div class="timeline-cursor" id="timelineCursor"></div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="btnPrev" title="Previous frame">&larr;</button>
+    <button id="btnPlay" title="Play/Pause">Play</button>
+    <button id="btnNext" title="Next frame">&rarr;</button>
+    <button id="btnSpeed">1x</button>
+    <button id="btnBbox" title="Toggle change region overlay">bbox</button>
+    <div class="clock" id="clock">0:00</div>
+    <div class="info">
+      Frame <span id="infoFrame">-</span> /
+      <span id="infoTotal">-</span> &nbsp;|&nbsp;
+      Gap: <span id="infoGap">-</span>s &nbsp;|&nbsp;
+      Change: <span id="infoChange">-</span> &nbsp;|&nbsp;
+      Events in window: <span id="infoEvents">-</span>
+    </div>
+  </div>
+
+  <div class="stats" id="stats"></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+let frames = [];
+let events = [];
+let currentIdx = 0;
+let sessionId = '';
+let playing = false;
+let playTimer = null;
+let speed = 1;
+const speeds = [0.5, 1, 2, 4, 8];
+let speedIdx = 1;
+let sessionMeta = {};
+let showBbox = false;
+
+// Load session
+$('sessionSelect').addEventListener('change', async (e) => {
+  sessionId = e.target.value;
+  if (!sessionId) {
+    $('noSession').style.display = 'flex';
+    $('viewer').style.display = 'none';
+    return;
+  }
+  $('noSession').style.display = 'none';
+  $('viewer').style.display = 'block';
+
+  const [framesRes, eventsRes] = await Promise.all([
+    fetch(`/api/session/${sessionId}/frames`).then(r => r.json()),
+    fetch(`/api/session/${sessionId}/events`).then(r => r.json()),
+  ]);
+  frames = framesRes;
+  events = eventsRes;
+  currentIdx = 0;
+
+  buildTimeline();
+  showFrame(0);
+  updateStats();
+});
+
+function buildTimeline() {
+  const tl = $('timeline');
+  // Clear old markers
+  tl.querySelectorAll('.timeline-frame, .timeline-event').forEach(el => el.remove());
+
+  if (frames.length === 0) return;
+
+  const t0 = frames[0].timestamp;
+  const tEnd = frames[frames.length - 1].timestamp;
+  const duration = tEnd - t0 || 1;
+
+  // Frame markers
+  frames.forEach((f, i) => {
+    const pct = ((f.timestamp - t0) / duration) * 100;
+    const el = document.createElement('div');
+    el.className = 'timeline-frame';
+    el.style.left = pct + '%';
+    // Height based on change amount
+    const h = Math.max(8, Math.min(40, (f.change_pct || 0) * 2000));
+    el.style.height = h + 'px';
+    tl.appendChild(el);
+  });
+
+  // Event markers
+  events.forEach(ev => {
+    const pct = ((ev.timestamp - t0) / duration) * 100;
+    if (pct < 0 || pct > 100) return;
+    const el = document.createElement('div');
+    el.className = 'timeline-event ' + ev.type;
+    el.style.left = pct + '%';
+    tl.appendChild(el);
+  });
+}
+
+function formatTime(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return m + ':' + String(s).padStart(2, '0');
+}
+
+function showFrame(idx) {
+  if (idx < 0 || idx >= frames.length) return;
+  currentIdx = idx;
+  const f = frames[idx];
+
+  // Preload next frame to avoid flicker
+  if (idx + 1 < frames.length) {
+    const preload = new Image();
+    preload.src = `/frames/${sessionId}/${frames[idx + 1].filename}`;
+  }
+
+  // Load image
+  $('frameImg').src = `/frames/${sessionId}/${f.filename}`;
+
+  // Elapsed time from session start
+  const elapsed = f.timestamp - frames[0].timestamp;
+  $('clock').textContent = formatTime(elapsed);
+
+  // Update info
+  $('infoFrame').textContent = f.id;
+  $('infoTotal').textContent = frames.length;
+  $('infoGap').textContent = f.gap.toFixed(1);
+  $('infoChange').textContent = (f.change_pct * 100).toFixed(2) + '%';
+
+  // Count events between this frame and next frame
+  const tStart = f.timestamp;
+  const tEnd = idx + 1 < frames.length ? frames[idx + 1].timestamp : f.timestamp + 10;
+  const windowEvents = events.filter(e => e.timestamp >= tStart && e.timestamp < tEnd);
+  $('infoEvents').textContent = windowEvents.length;
+
+  // Update timeline cursor
+  if (frames.length > 1) {
+    const t0 = frames[0].timestamp;
+    const tLast = frames[frames.length - 1].timestamp;
+    const pct = ((f.timestamp - t0) / (tLast - t0)) * 100;
+    $('timelineCursor').style.left = pct + '%';
+  }
+
+  // Overlay event dots on frame display
+  const display = $('frameDisplay');
+  display.querySelectorAll('.event-dot, .change-box').forEach(el => el.remove());
+
+  // Show change bounding box (only if toggled on)
+  if (showBbox && f.change_bbox) {
+    const img = $('frameImg');
+    const box = document.createElement('div');
+    box.className = 'change-box';
+    // We need to wait for image to have dimensions
+    requestAnimationFrame(() => {
+      const rect = img.getBoundingClientRect();
+      const dispRect = display.getBoundingClientRect();
+      const offX = rect.left - dispRect.left;
+      const offY = rect.top - dispRect.top;
+      box.style.left = (offX + f.change_bbox[0] * rect.width) + 'px';
+      box.style.top = (offY + f.change_bbox[1] * rect.height) + 'px';
+      box.style.width = ((f.change_bbox[2] - f.change_bbox[0]) * rect.width) + 'px';
+      box.style.height = ((f.change_bbox[3] - f.change_bbox[1]) * rect.height) + 'px';
+      display.appendChild(box);
+    });
+  }
+
+  // Show click/scroll events as dots
+  windowEvents.forEach(ev => {
+    if (!ev.x || !ev.y) return;
+    if (ev.type !== 'click' && ev.type !== 'scroll') return;
+    const img = $('frameImg');
+    requestAnimationFrame(() => {
+      const rect = img.getBoundingClientRect();
+      const dispRect = display.getBoundingClientRect();
+      // ev.x/y are raw screen coords, need to normalize
+      // We'll use metadata.monitor dimensions if available
+      const dot = document.createElement('div');
+      dot.className = 'event-dot ' + ev.type;
+      // For now, just place relative to image using raw coords scaled
+      // This is approximate - we store raw pynput coords
+      const imgW = rect.width;
+      const imgH = rect.height;
+      // Assuming monitor width/height from metadata maps to image
+      // pynput gives logical coords, image is at scale
+      const normX = ev.x / (window.screen.width || 1440);
+      const normY = ev.y / (window.screen.height || 900);
+      dot.style.left = (rect.left - dispRect.left + normX * imgW) + 'px';
+      dot.style.top = (rect.top - dispRect.top + normY * imgH) + 'px';
+      display.appendChild(dot);
+    });
+  });
+}
+
+function updateStats() {
+  const s = $('stats');
+  if (frames.length === 0) { s.textContent = 'No frames'; return; }
+  const gaps = frames.map(f => f.gap).filter(g => g > 0);
+  const avgGap = gaps.length ? (gaps.reduce((a, b) => a + b, 0) / gaps.length) : 0;
+  const maxGap = gaps.length ? Math.max(...gaps) : 0;
+  const clicks = events.filter(e => e.type === 'click').length;
+  const keys = events.filter(e => e.type === 'keypress').length;
+  const scrolls = events.filter(e => e.type === 'scroll').length;
+  s.innerHTML = `
+    <span>Frames: ${frames.length}</span>
+    <span>Events: ${events.length} (${clicks} clicks, ${keys} keys, ${scrolls} scrolls)</span>
+    <span>Avg gap: ${avgGap.toFixed(1)}s</span>
+    <span>Max gap: ${maxGap.toFixed(1)}s</span>
+  `;
+}
+
+// Controls
+$('btnPrev').addEventListener('click', () => showFrame(currentIdx - 1));
+$('btnNext').addEventListener('click', () => showFrame(currentIdx + 1));
+
+$('btnPlay').addEventListener('click', () => {
+  playing = !playing;
+  $('btnPlay').textContent = playing ? 'Pause' : 'Play';
+  $('btnPlay').classList.toggle('active', playing);
+  if (playing) startPlayback();
+  else stopPlayback();
+});
+
+$('btnSpeed').addEventListener('click', () => {
+  speedIdx = (speedIdx + 1) % speeds.length;
+  speed = speeds[speedIdx];
+  $('btnSpeed').textContent = speed + 'x';
+  // If playing, restart with new speed from current position
+  if (playing) { stopPlayback(); scheduleNext(); }
+});
+
+// Cap the max real-time wait so long idle gaps don't freeze playback.
+// At 1x, a 30s gap caps at 3s wait. At 8x, it caps at 0.375s.
+const MAX_WAIT_MS = 3000;
+
+function scheduleNext() {
+  if (!playing) return;
+  if (currentIdx + 1 >= frames.length) {
+    playing = false;
+    $('btnPlay').textContent = 'Play';
+    $('btnPlay').classList.remove('active');
+    return;
+  }
+
+  const nextFrame = frames[currentIdx + 1];
+  const currentFrame = frames[currentIdx];
+  // Real gap between these frames in seconds
+  const gapSec = nextFrame.timestamp - currentFrame.timestamp;
+  // Scale by playback speed, cap so long idle periods don't stall
+  const waitMs = Math.min(MAX_WAIT_MS, (gapSec * 1000) / speed);
+
+  playTimer = setTimeout(() => {
+    showFrame(currentIdx + 1);
+    scheduleNext();
+  }, waitMs);
+}
+
+function startPlayback() {
+  stopPlayback();
+  scheduleNext();
+}
+
+function stopPlayback() {
+  if (playTimer) { clearTimeout(playTimer); playTimer = null; }
+}
+
+$('btnBbox').addEventListener('click', () => {
+  showBbox = !showBbox;
+  $('btnBbox').classList.toggle('active', showBbox);
+  showFrame(currentIdx); // re-render with/without bbox
+});
+
+// Timeline click to seek
+$('timeline').addEventListener('click', (e) => {
+  if (frames.length === 0) return;
+  const rect = $('timeline').getBoundingClientRect();
+  const pct = (e.clientX - rect.left) / rect.width;
+  const t0 = frames[0].timestamp;
+  const tEnd = frames[frames.length - 1].timestamp;
+  const targetTs = t0 + pct * (tEnd - t0);
+  // Find closest frame
+  let closest = 0;
+  let minDiff = Infinity;
+  frames.forEach((f, i) => {
+    const d = Math.abs(f.timestamp - targetTs);
+    if (d < minDiff) { minDiff = d; closest = i; }
+  });
+  showFrame(closest);
+});
+
+// Keyboard shortcuts
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') showFrame(currentIdx - 1);
+  if (e.key === 'ArrowRight') showFrame(currentIdx + 1);
+  if (e.key === ' ') { e.preventDefault(); $('btnPlay').click(); }
+});
+</script>
+</body>
+</html>
